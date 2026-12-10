@@ -1,0 +1,215 @@
+# .code-review-bot.yml for IntelPython/dpnp (default branch: master).
+# Curated from the repository's AGENTS.md guides and from maintainer review history
+# (merged PRs #3005-#3250, review threads of ~60 substantive PRs). Evidence: EVIDENCE.md.
+# The AGENTS.md files already reach the reviewer; these entries add review judgement only.
+
+reviews:
+  enabled: true
+  automatic: true
+  drafts: false                 # drafts are reviewed when someone asks
+  base_branches:
+    - '^master$'
+    - '^maintenance/'           # release branches, e.g. maintenance/0.21.x
+  profile: chill
+
+scope:
+  exclude:
+    - 'dpnp/_version.py'              # versioneer, generated
+    - 'dpnp/tensor/include/dlpack/*'  # vendored DLPack header and its licence
+
+guidance:
+  instructions: |
+    dpnp is a NumPy-compatible, Array API conformant array library for SYCL devices; dpnp.tensor
+    and the pybind11 modules in dpnp/libtensor sit under it. Maintainers test every claim on real
+    devices, so a finding must name the input, dtype and device class that fails.
+    1. Asynchrony and ordering: when a change removes a wait, makes a fill or copy async, or hands
+       memory to another queue (to_device, from_dlpack, out=), check every consumer is ordered after
+       it: kernels via depends=_manager.submitted_events, USM copies, host reads, other queues.
+       Flag a missing depends, a dropped add_event_pair, or a temporary freed before its last use.
+    2. Aliasing: check_no_overlap lets identical arrays through. Flag a kernel that re-reads its
+       input after writing when src and dst (or any output and input) may be the same array.
+    3. Validation before shortcuts: argument, dtype, queue and overlap checks must run before an
+       early return (empty dst, scalar fast path) so errors match the function the user called.
+    4. Devices without fp64: double literals or casts in kernels, float64 references in tests,
+       and intermediates rounded to float32 (e.g. the mean of two int64) are bugs, not nits.
+    5. Tests must reach the code they claim to cover: shapes large enough for the vectorized,
+       multi-group or radix path, every work-group size class, NaN and empty inputs; a fix's test
+       must fail on master. Flag a test whose expected value is derived from the result itself.
+    6. NumPy/SciPy parity includes rejected inputs (bool as an index, strings or empty arrays as
+       flags, complex into real parameters) and the exception type; name the NumPy behaviour.
+    7. Performance: flag new host syncs (int()/bool()/asnumpy/.wait()), full-size temporaries or
+       broadcast copies, extra host tasks or kernel launches per call, and tuning thresholds
+       measured on one device family applied to all (CUDA/HIP/CPU).
+    8. CHANGELOG.md text must be exact: name the functions and cases that changed, one change per
+       entry, the right section and this PR's number. Docstrings and examples must stay true
+       (an example that raises or prints a different value is a bug).
+    9. Workarounds name a ticket (public URL, or an internal ID like CMPLRLLVM-/MKLD- with a reason).
+    10. Unrelated edits (docs, inline removal, refactors) belong in their own PR: say so once.
+    11. Report a shared root cause once, at the helper, not per call site; skip it if Copilot or a
+        maintainer already raised it. Read build/packaging files and *.tpp, never skip them.
+    12. Allocation-failure-only paths (bad_alloc of a small holder, a failed marker submission) are
+        low at most, and not a finding when a comment documents the chosen behaviour.
+    Mark style-only points "Nit:" and keep them to three. Do not re-raise a point a maintainer
+    marked out of scope or as a follow-up.
+  path_instructions:
+    - path: 'dpnp/libtensor/include/kernels/*'
+      instructions: |
+        SYCL kernels. Check: no double literal/cast in a kernel that must run without fp64 (wrap in
+        the value type); comparisons keep NaN order and -0.0 handling; bool inputs with non-0/1 bytes
+        are normalised; index math cannot overflow int32 past INT_MAX work-items; no reliance on a
+        sub-group size the kernel does not request; work-group size uses the kernel-specific limit;
+        temporaries freed with async_smart_free stay alive if a later submit throws. A changed
+        branch (sub-group, one-group, multi-group path) needs a test shape that reaches it.
+    - path: 'dpnp/libtensor/source/*'
+      instructions: |
+        pybind11 bindings. All validation (queue, ndim, dtype, writability, overlap, AmpleMemory)
+        runs before any early return. Flag src/dst or flag/output buffers that may be the same
+        array when the kernel reads after writing. depends is const std::vector<sycl::event> &;
+        returned keep-alive event covers every argument. A dpnp-only function goes in a
+        _dpnp_*_sources list in CMakeLists.txt (its FP flags), not the Array API lists.
+    - path: 'dpnp/libtensor/extensions/*'
+      instructions: |
+        oneMKL/oneMath extensions. Blocking oneMKL calls release the GIL; scratchpad size queries and
+        allocations sit inside the try that formats errors; a nullptr from malloc_device is checked;
+        scratchpad is not freed while an enqueued kernel may use it after an exception. Zero
+        extents are handled before calling oneMKL. Every object the computation needs (e.g. FFT
+        descriptors) is kept alive, not only in/out. Behaviour must match in oneMath builds (vm is
+        empty there). rng draws must not depend on device or launch layout.
+    - path: 'dpnp/tensor/*'
+      instructions: |
+        Array API namespace: flag NumPy-only behaviour added here (belongs in dpnp) and spec
+        deviations (defaults, return types like namedtuples). Removing a sync makes results
+        visible later: check from_dlpack, to_device, setitem and USM copies still order after the
+        producer. In _usmarray.pyx/.pxd a public or api declaration change alters the generated C
+        header used by extensions: treat it as an ABI change needing a changelog entry.
+    - path: 'dpnp/dpnp_*'
+      instructions: |
+        Python layer. Check out= handling (dtype cast copies, usm_ndarray accepted, F-order accepted
+        where NumPy accepts it), result queue/usm_type via get_usm_allocations, and that no new
+        int()/bool()/asnumpy/.wait() or full-size arange/copy is added on a hot path. Docstrings:
+        Limitations for unsupported keywords; examples must run with dpnp as np and print what is
+        shown; a behaviour change updates the docstring claims (e.g. "input is modified").
+    - path: 'dpnp/dpnp_algo/dpnp_elementwise_common.py'
+      instructions: |
+        Ufunc wrapper classes used by every elementwise function. Any shortcut (out-of-range Python
+        int, scalar path) must run the same argument checks first and raise naming the called
+        function. Check the change for all DPNP*Func variants and for both scalar sides.
+    - path: 'dpnp/random/*'
+      instructions: |
+        Generator/BitGenerator. Array parameters go through _check_queues; out accepts dpnp.ndarray
+        and usm_ndarray; complex parameters raise as NumPy does; host parameter lists must not force
+        a device wait; array parameters are not copied to full output size. Seeding, spawn and
+        state semantics follow NumPy (note NumPy-version differences). Docs claims about
+        reproducibility across devices must be true for every distribution.
+    - path: 'dpnp/scipy/*'
+      instructions: |
+        Match SciPy, not NumPy: flags such as lower/trans/overwrite_b are validated as SciPy does
+        (a string or empty array is not a bool); overwrite_* must not alias another operand; empty
+        and strided inputs are tested. Performance thresholds tuned on Intel Xe GPUs must not apply
+        to CUDA/HIP devices unmeasured. Reference SciPy's section names in doc/reference.
+    - path: 'dpnp/linalg/*'
+      instructions: |
+        Compute in the computation dtype (default float type on devices without fp64), including
+        tolerances and empty input. Batched paths must match the unbatched result; oneMKL errors
+        surface as LinAlgError as in NumPy.
+    - path: 'dpnp/include/*'
+      instructions: |
+        Installed public C++ headers used by third-party pybind11 extensions. Keep them C++17
+        compatible, self-contained (include what is used, e.g. <mutex>), check C-API returns for
+        NULL before dereferencing, and free dpctl objects through dpctl's documented API. A change
+        here is user-visible and needs a changelog entry.
+    - path: 'dpnp/tests/test_*'
+      instructions: |
+        Flag: float64 NumPy references or dtypes not from the helper getters; a fix whose test
+        passes on master; error tests not parametrized over xp; a new function missing from
+        test_sycl_queue.py/test_usm_type.py lists; parameter sets that never reach the changed
+        branch (k, size, NaN placement); tolerances too loose to catch an off-by-one rank (float16).
+        Heavy tests are @pytest.mark.slow; do not flag that they skip in CI.
+    - path: 'dpnp/tests/tensor/*'
+      instructions: |
+        Queues from get_queue_or_skip(), dtypes guarded with skip_if_dtype_not_supported. Sorting,
+        top_k and reduction tests must cover every size class the kernel dispatches on, not only
+        sizes the device happens to route one way. Async-fill tests read after an explicit wait.
+        Shared monkeypatch helpers belong in dpnp/tests/tensor/helper.
+    - path: 'dpnp/tests/third_party/*'
+      instructions: |
+        Ported CuPy tests mirror upstream: inapplicable code is commented out, not deleted, and
+        dpnp-only tests do not belong here. Flag a removed has_support_aspect64 guard or a raw
+        float64 dtype that breaks on devices without fp64, and a feature that lands while its
+        "not supported yet" skip stays.
+    - path: 'dpnp/tests/skipped_tests*'
+      instructions: |
+        One exact node ID per line relative to dpnp/ (tests/test_x.py::Class::test[param]); no
+        comments. Flag entries that match nothing after a rename, and skips added for a failure
+        that is not device or backend specific.
+    - path: '.github/workflows/*'
+      instructions: |
+        A job that needs a matrix must not be skipped wholesale by one failed leg: test jobs use
+        if: !cancelled() && needs.matrix.result == 'success'. Required check names carry Python
+        versions; changing the oldest/newest Python needs the ruleset updated. Pins live where
+        Dependabot sees them (environments/), Miniforge versions agree across workflows, and
+        artifact retention suits bisecting. A dev-channel upload change is announced first.
+    - path: 'conda-recipe/*'
+      instructions: |
+        Compare with master's floors: compiler and oneMKL floors are separate and the compiler
+        floor must not drop; numpy keeps its lower bound; ignore_run_exports keeps mkl-dpcpp out;
+        Windows-only settings (bld.bat, OVERRIDE_INTEL_IPO, .dll) stay Windows-only. A workaround
+        gets a comment saying so. Recipe changes need a changelog entry.
+    - path: '**/CMakeLists.txt'
+      instructions: |
+        -fno-sycl-id-queries-fit-in-int goes to both compile and link options (LARGE_RANGES);
+        per-source FP flags stay consistent for sources sharing kernels; options every extension
+        needs go in build_dpnp_pybind11_ext; dead branches of a removed option are removed too.
+        A C++ standard change must not silently raise what installed headers require.
+    - path: 'CHANGELOG.md'
+      instructions: |
+        Check the entry against the diff: does it claim more than changed (all binary functions vs
+        the fixed groups), describe the opposite (NaN first vs last), mix a fix and a change, cite
+        another PR's number, or sit outside the top release section? Wording follows AGENTS.md.
+        Map changed bindings to the public functions that call them before calling it a mismatch.
+    - path: 'pyproject.toml'
+      instructions: |
+        [build-system] dpctl pin is the released version, [project] dependencies the dev series,
+        by design: do not flag that split as a build break; a bump moves every pin listed in
+        .github/AGENTS.md together. Wheel tags must match the
+        libstdc++/glibc symbols the binaries need. Adding or dropping a Python classifier changes
+        the CI matrix and the required check names.
+    - path: 'doc/reference/*'
+      instructions: |
+        A new function is listed once under the right currentmodule; deprecated ones move to
+        _deprecated.rst; documented members (properties, state) are listed or they render nowhere.
+        Section names follow NumPy/SciPy reference pages. New words go to doc/known_words.txt.
+
+conversation:
+  ask: true
+  learnings: true
+
+approval:
+  # INACTIVE: the dpnp maintainers have not agreed to bot approval. Ready, conservative policy only.
+  enabled: false
+  classes: [docs]
+  max_changed_lines: 200
+  never_paths:
+    - '.github/*'
+    - 'ci/*'
+    - 'scripts/*'
+    - 'conda-recipe/*'
+    - 'environments/*'
+    - '**/CMakeLists.txt'
+    - '**/*.cmake'
+    - 'pyproject.toml'
+    - 'setup.py'
+    - 'setup.cfg'
+    - 'dpnp/libtensor/*'
+    - 'dpnp/backend/*'
+    - 'dpnp/include/*'
+    - '**/*.pyx'
+    - '**/*.pxd'
+    - 'dpnp/_version.py'
+    - 'doc/conf.py'
+  skip_authors:
+    - 'dependabot[bot]'
+    - 'github-actions[bot]'
+  outside_contributors: false
+  self_resolved_threads: false
+  required_checks: ['Check']
