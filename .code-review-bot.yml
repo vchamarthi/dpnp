@@ -1,6 +1,6 @@
 # .code-review-bot.yml for IntelPython/dpnp (default branch: master).
 # Curated from the repository's AGENTS.md guides and from maintainer review history
-# (merged PRs #3005-#3250, review threads of ~60 substantive PRs). Evidence: EVIDENCE.md.
+# (merged PRs #3005-#3250, review threads of ~60 substantive PRs). Evidence for every rule: in the pull request that added this file.
 # The AGENTS.md files already reach the reviewer; these entries add review judgement only.
 
 reviews:
@@ -43,7 +43,7 @@ guidance:
     8. CHANGELOG.md text must be exact: name the functions and cases that changed, one change per
        entry, the right section and this PR's number. Docstrings and examples must stay true
        (an example that raises or prints a different value is a bug).
-    9. Workarounds name a ticket (public URL, or an internal ID like CMPLRLLVM-/MKLD- with a reason).
+    9. Workarounds, skips and xfails carry a comment with the full issue URL (third_party skips: a reason).
     10. Unrelated edits (docs, inline removal, refactors) belong in their own PR: say so once.
     11. Report a shared root cause once, at the helper, not per call site; skip it if Copilot or a
         maintainer already raised it. Read build/packaging files and *.tpp, never skip them.
@@ -114,8 +114,8 @@ guidance:
         surface as LinAlgError as in NumPy.
     - path: 'dpnp/include/*'
       instructions: |
-        Installed public C++ headers used by third-party pybind11 extensions. Keep them C++17
-        compatible, self-contained (include what is used, e.g. <mutex>), check C-API returns for
+        Installed public C++ headers used by third-party pybind11 extensions. They require C++20
+        (dpnp builds as C++20), self-contained (include what is used, e.g. <mutex>), check C-API returns for
         NULL before dereferencing, and free dpctl objects through dpctl's documented API. A change
         here is user-visible and needs a changelog entry.
     - path: 'dpnp/tests/test_*'
@@ -144,8 +144,9 @@ guidance:
         that is not device or backend specific.
     - path: '.github/workflows/*'
       instructions: |
-        A job that needs a matrix must not be skipped wholesale by one failed leg: test jobs use
-        if: !cancelled() && needs.matrix.result == 'success'. Required check names carry Python
+        One failed build leg must not skip every test job: a job with `needs: build` keeps running for the
+        legs whose package was built (e.g. `if: !cancelled()` plus handling of a missing artifact), and
+        required checks must still report. Required check names carry Python
         versions; changing the oldest/newest Python needs the ruleset updated. Pins live where
         Dependabot sees them (environments/), Miniforge versions agree across workflows, and
         artifact retention suits bisecting. A dev-channel upload change is announced first.

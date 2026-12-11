@@ -57,8 +57,8 @@ without fp64.
     functions that call it (`repeat`, `solve`, `inv`) before calling the entry a mismatch.
 11. Flag a docstring claim or `>>>` example the change makes false (a statement that the input is
     modified, an example that now raises or prints a different value).
-12. Flag a workaround, skip or xfail with no ticket. A public URL is preferred; an internal ID
-    (CMPLRLLVM-, MKLD-) is accepted with a one-line reason so it can be reverted.
+12. Flag a workaround, skip or xfail without a comment giving the full issue URL (AGENTS.md); in
+    `dpnp/tests/third_party/`, a skip for an unsupported feature needs only its reason string.
 13. Flag unrelated edits bundled into a feature or fix (docs clean-ups, dropped `inline`,
     refactors): one PR, one change. One comment, not one per hunk.
 14. Read every changed build and packaging file (`CMakeLists.txt`, `conda-recipe/*`, `environments/*`,
@@ -102,7 +102,7 @@ without fp64.
 - `.tbl` skip lists: exact node IDs relative to `dpnp/`; entries updated on rename.
 
 ### C++ public headers (`dpnp/include/`)
-- C++17-compatible, include what is used, NULL-checked C-API results, dpctl ownership honoured.
+- C++20 (the header rejects older standards; dpnp builds as C++20 since #3190), include what is used, NULL-checked C-API results, dpctl ownership honoured.
 
 ### CI and workflows (`.github/`, `ci/`)
 - Matrix fan-out: one failed build leg must not skip every test job or leave required checks
@@ -118,8 +118,10 @@ without fp64.
 - New members listed so they render; deprecated ones moved to `_deprecated.rst`; examples runnable.
 
 ### Dependency bumps (Dependabot, `bump-sycl-deps`)
-- Nothing to review beyond the version string, unless it touches `environments/coverity.txt`
-  (Coverity must be run by hand on the branch) or raises the `dpctl` floor (handled by hand).
+- Check the version and every value derived from it agree: asset file names, download URLs and
+  install directories (`bump-sycl-deps`). A `dpctl` floor raise is handled by hand; a change to the
+  Coverity inputs (`environments/dpctl_pkg.txt`, inline pins in `coverity.yml`) needs a manual Coverity
+  run on master, since a branch dispatch only builds and does not submit.
 
 ## Do not report
 - Anything pre-commit enforces: black, isort, flake8, pylint, cython-lint, clang-format, gersemi,
@@ -129,8 +131,8 @@ without fp64.
 - An unchanged licence year in a moved or edited file (flag a changed one instead).
 - Commented-out upstream code in `dpnp/tests/third_party/`.
 - Missing ASV benchmarks for a new function: maintainers take those as follow-ups.
-- Pre-existing problems outside the diff, unless the diff makes them reachable; then one low
-  finding marked "follow-up".
+- Pre-existing problems outside the diff, unless the diff makes them reachable; then report it
+  once, graded by its real impact (a newly reachable data race is still critical).
 - The same root cause at each call site: report it once, at the shared helper, and not at all when
   Copilot or a maintainer already raised it on the PR or the author already fixed it.
 - Failure paths that need a small host allocation to throw (`std::bad_alloc` of a holder tuple) or
